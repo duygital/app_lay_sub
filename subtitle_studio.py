@@ -162,32 +162,47 @@ def translate_cues(cues: list[Cue], source_lang: str = "auto", status=print) -> 
 
 
 def parse_time(value: str) -> float:
-    h, m, s = value.replace(",", ".").split(":")
-    return int(h) * 3600 + int(m) * 60 + float(s)
+    parts = value.strip().replace(",", ".").split(":")
+    if len(parts) == 2:  # WebVTT mm:ss.mmm
+        minutes, seconds = parts
+        return int(minutes) * 60 + float(seconds)
+    if len(parts) == 3:
+        hours, minutes, seconds = parts
+        return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    raise ValueError(f"Timestamp không hợp lệ: {value}")
 
 
 def parse_srt_vtt(path: Path) -> list[Cue]:
     raw = path.read_text(encoding="utf-8-sig", errors="replace")
-    pattern = re.compile(
-        r"(?m)^\s*(?:\d+\s*\n)?(\d{2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*"
-        r"(\d{2}:\d{2}:\d{2}[,.]\d{3}).*?\n(.*?)(?=\n\s*\n|\Z)", re.S
+    timecode = re.compile(
+        r"^((?:\\d{2}:)?\\d{2}:\\d{2}[,.]\\d{3})\\s+-->\\s+"
+        r"((?:\\d{2}:)?\\d{2}:\\d{2}[,.]\\d{3})"
     )
-    cues = []
-    for match in pattern.finditer(raw):
-        text = re.sub(r"<[^>]*>", "", match.group(3)).strip()
-        text = re.sub(r"\s+", " ", text)
+    lines = raw.replace("\\r\\n", "\\n").replace("\\r", "\\n").split("\\n")
+    cues: list[Cue] = []
+    index = 0
+    while index < len(lines):
+        match = timecode.match(lines[index].strip())
+        if not match:
+            index += 1
+            continue
+        start, end = parse_time(match.group(1)), parse_time(match.group(2))
+        index += 1
+        text_lines = []
+        while index < len(lines) and lines[index].strip():
+            text_lines.append(re.sub(r"<[^>]*>", "", lines[index]).strip())
+            index += 1
+        text = re.sub(r"\\s+", " ", " ".join(text_lines)).strip()
         if text:
-            cues.append(Cue(parse_time(match.group(1).replace(",", ".")),
-                            parse_time(match.group(2).replace(",", ".")), text))
+            cues.append(Cue(start, end, text))
     if not cues and path.suffix.lower() == ".txt":
         text = path.read_text(encoding="utf-8-sig", errors="replace").strip()
         if text:
             # Plain transcripts have no timing information: keep timestamps null.
-            cues = [Cue(None, None, line.strip()) for line in re.split(r"(?<=[.!?])\s+|\n+", text) if line.strip()]
+            cues = [Cue(None, None, line.strip()) for line in re.split(r"(?<=[.!?])\\s+|\\n+", text) if line.strip()]
     if not cues:
         raise ValueError("Không đọc được cue từ file. Hỗ trợ SRT, VTT hoặc TXT.")
     return cues
-
 
 def stamp(seconds: float | None) -> str:
     if seconds is None:
