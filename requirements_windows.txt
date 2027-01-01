@@ -1,3 +1,6 @@
+# faster-whisper 1.2.1 passes metadata_errors to av.open(); PyAV 19 removed that argument.
+# Keep PyAV on the compatible 11.x–18.x line until faster-whisper releases its PyAV 19 fix.
+av>=11,<19
 faster-whisper>=1.1.0
 yt-dlp>=2025.1.1
 youtube-transcript-api>=1.0.0
