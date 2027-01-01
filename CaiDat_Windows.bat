@@ -20,7 +20,7 @@ if not exist ".venv" (
 
 echo ==^> Dang cai dat thu vien (faster-whisper, yt-dlp, pypdf, pymupdf, ffmpeg)...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
-".venv\Scripts\pip.exe" install -r requirements_windows.txt
+".venv\Scripts\pip.exe" install --upgrade -r requirements_windows.txt
 
 where tesseract >nul 2>&1
 if errorlevel 1 (
