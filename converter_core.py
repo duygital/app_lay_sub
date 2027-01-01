@@ -1368,22 +1368,55 @@ def _transcribe_media(
             from faster_whisper import WhisperModel
 
             fw_name = _map_faster_whisper_model(options.whisper_model)
-            used_engine = f"faster-whisper ({fw_name})"
-            model = _FASTER_WHISPER_CACHE.get(fw_name)
-            if model is None:
-                if on_status:
-                    on_status(f"Đang tải & nạp model Whisper '{fw_name}' (chỉ mất lần đầu)...")
-                model = WhisperModel(fw_name, device="auto", compute_type="int8")
-                _FASTER_WHISPER_CACHE[fw_name] = model
-            if on_status:
-                on_status(f"Đang bóc băng giọng nói ({format_timestamp(duration)})...")
             fw_kwargs = {"condition_on_previous_text": False, "vad_filter": True}
             if options.language and options.language != "auto":
                 fw_kwargs["language"] = options.language
             if options.initial_prompt:
                 fw_kwargs["initial_prompt"] = options.initial_prompt
-            segs, _ = model.transcribe(str(wav_path), **fw_kwargs)
-            raw_segments = [(float(s.start), (s.text or "").strip()) for s in segs]
+
+            # Try the automatic device selection first (GPU when available).
+            # Some Windows machines have a CUDA-enabled CTranslate2 build but
+            # lack the matching CUDA runtime DLLs. In that case, retry on CPU
+            # so the conversion can still complete instead of failing outright.
+            cache_key = fw_name
+            model = _FASTER_WHISPER_CACHE.get(cache_key)
+            if model is None:
+                if on_status:
+                    on_status(f"Đang tải & nạp model Whisper '{fw_name}' (tự động chọn GPU/CPU)...")
+                model = WhisperModel(fw_name, device="auto", compute_type="int8")
+                _FASTER_WHISPER_CACHE[cache_key] = model
+
+            if on_status:
+                on_status(f"Đang bóc băng giọng nói ({format_timestamp(duration)})...")
+            try:
+                segs, _ = model.transcribe(str(wav_path), **fw_kwargs)
+                raw_segments = [(float(s.start), (s.text or "").strip()) for s in segs]
+            except Exception as exc:
+                error_text = str(exc).lower()
+                cuda_runtime_missing = (
+                    "cublas64_12.dll" in error_text
+                    or "cublas" in error_text
+                    or "cudnn" in error_text
+                )
+                if not cuda_runtime_missing:
+                    raise
+
+                cpu_cache_key = f"{fw_name}:cpu"
+                cpu_model = _FASTER_WHISPER_CACHE.get(cpu_cache_key)
+                if cpu_model is None:
+                    if on_status:
+                        on_status(
+                            "Không nạp được thư viện CUDA/cuBLAS. "
+                            "Đang chuyển Whisper sang CPU (có thể xử lý chậm hơn)..."
+                        )
+                    cpu_model = WhisperModel(fw_name, device="cpu", compute_type="int8")
+                    _FASTER_WHISPER_CACHE[cpu_cache_key] = cpu_model
+                else:
+                    if on_status:
+                        on_status("Đang tiếp tục bóc băng bằng Whisper CPU...")
+                segs, _ = cpu_model.transcribe(str(wav_path), **fw_kwargs)
+                raw_segments = [(float(s.start), (s.text or "").strip()) for s in segs]
+                used_engine = f"faster-whisper ({fw_name}, CPU fallback)"
 
     clean_segments = [(s, t) for s, t in raw_segments if t and not any(p.match(t) for p in HALLUCINATION_PATTERNS)]
     body = _format_segments_markdown(clean_segments, options.include_timestamps) if clean_segments else f"## Nội dung chuyển đổi\n\n{fallback_text}"
