@@ -30,6 +30,14 @@ class SubtitleStudioTests(unittest.TestCase):
             self.assertEqual(cues[0].start, 1.0)
             self.assertEqual(cues[0].end, 2.5)
 
+    def test_parse_webvtt_short_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sample.vtt"
+            path.write_text("WEBVTT\\n\\n00:01.000 --> 00:02.500\\nHello from VTT.\\n", encoding="utf-8")
+            cues = parse_srt_vtt(path)
+            self.assertEqual(cues[0].start, 1.0)
+            self.assertEqual(cues[0].end, 2.5)
+
     def test_plain_text_does_not_invent_timestamps(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "sample.txt"
